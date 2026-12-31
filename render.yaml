@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: warehouse-task-api
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT online:app
+    healthCheckPath: /health
+    disk:
+      name: warehouse-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: STUDY_DB
+        value: /var/data/warehouse.sqlite3
+      - key: PAGES_ORIGIN
+        value: https://seriktabarak.github.io
