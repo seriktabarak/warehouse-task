@@ -10,6 +10,7 @@
 .keys:has(>button:nth-child(2):last-child){justify-content:space-between;flex-wrap:nowrap;width:min(100%,920px);margin:0 auto}
 .keys:has(>button:nth-child(2):last-child) button{width:clamp(110px,22vw,220px);min-width:0;margin:6px 0;font-weight:600}
 @media(max-height:520px){header{height:40px}#picture{height:44vh}}
+.results{overflow-x:auto}.results table{width:100%;border-collapse:collapse}.results th,.results td{text-align:left;padding:.45em;border-bottom:1px solid #444}
 </style><header><strong>WAREHOUSE</strong><small id="status">Object decisions</small></header><main id="screen"></main><p id="err" role="alert"></p>
 <script src="./config.js"></script><script>
 'use strict';
@@ -133,7 +134,7 @@ function button(label,fn,cls=''){const b=document.createElement('button');b.text
 function home(){onlineHome();}
 function offlineHome(){
  view('<h1>Warehouse decisions</h1><p>You work in a warehouse. For each object, choose whether to dispatch it or hold it. During training, feedback will help you learn.</p>');
- button('Try the two-session demo',startDemo,'main');
+ button('Try the two-session demo',startDemo,'main');offerSavedDemo();
  const d=document.createElement('details');d.innerHTML='<summary>Researcher setup</summary><label>Participant ID <input id="pid" placeholder="P001" maxlength="48"></label><label><input id="rehearse" type="checkbox" checked> Rehearsal with demo pictures</label><label>Stimulus manifest for image sessions <input id="bank" type="file" accept=".json"></label><label><input type="checkbox" id="shared"> Use configured study server</label><button id="open">Open participant session</button><p>Use the same ID to resume. Local sessions require this browser and device. Rehearsals and image sessions are stored separately.</p>';screenEl.append(d);
  document.querySelector('#open').onclick=async e=>{e.target.disabled=true;try{await openSession();}catch(ex){err(ex.message);}finally{e.target.disabled=false;}};
 }
@@ -202,21 +203,56 @@ async function openSession(){
  state={id,participant_id:pid,mock,slot,schema:'warehouse-1',plan:schedule(bank,slot,id),rows:[],day2_started:false};rev=0;await persist();gate();
 }
 async function persist(){
- if(demo)return;
+ if(demo){sessionStorage.setItem(demoCache,JSON.stringify(state));return;}
  if(remote){await onlineSave();}
  else{const current=JSON.parse(localStorage.getItem(key())||'null');if((current?.rev||0)!==rev)throw Error('Session changed. Reload before continuing.');localStorage.setItem(key(),JSON.stringify({rev:rev+1,state}));rev++;}
 }
 const titles={category:'Category check',practice:'Practice',learning:'Training',transfer:'Transfer test',additional:'Additional test',retention:'Day 2 · Retention and transfer',semantic:'Object categories'};
-function download(){const blob=new Blob([JSON.stringify({...state,summary:summary(state.rows)},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=state.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}
+const demoCache='warehouse.demo.results.v1';
+function offerSavedDemo(){
+ let saved;
+ try{saved=JSON.parse(sessionStorage.getItem(demoCache));}catch{return;}
+ if(!saved?.rows?.length)return;
+ const complete=saved.rows.length===saved.plan.trials.length;
+ button(complete?'View last demo results':'Resume last demo',()=>{
+   demo=true;remote=false;state=saved;gate();
+ });
+}
+function branchHistory(t){
+ const phases=['learning','transfer','additional','retention'];
+ if(!phases.includes(t.phase))return {branch_encounter_index:null,first_branch_encounter:null};
+ const previous=state.rows.filter(r=>phases.includes(r.phase)&&r.family===t.family&&r.branch===t.branch);
+ return {branch_encounter_index:previous.length+1,first_branch_encounter:previous.length===0};
+}
+function demoResults(){
+ const rows=state.rows;
+ const metrics=[
+   ['Training',r=>r.phase==='learning'],
+   ['Family transfer',r=>r.condition==='coherent_withheld'],
+   ['Branch transfer',r=>r.condition==='split_new'],
+   ['First encounter · coherent withheld branch',r=>r.condition==='coherent_withheld'&&r.first_branch_encounter]
+ ];
+ function score(items){return items.filter(r=>r.accuracy===1).length+' / '+items.length;}
+ const table=metrics.map(([label,select])=>{
+   const selected=rows.filter(select);
+   return '<tr><th scope="row">'+label+'</th>'+[1,2].map(n=>'<td>'+score(selected.filter(r=>r.session===n))+'</td>').join('')+'<td>'+score(selected)+'</td></tr>';
+ }).join('');
+ const probes=rows.filter(r=>r.phase==='transfer'&&(r.first_branch_encounter||r.condition==='split_new'));
+ const choices=probes.map(r=>'<tr><td>'+r.session+'</td><td>'+esc(r.object_concept)+'</td><td>'+(r.first_branch_encounter?'First':'Previously seen')+'</td><td>'+esc(r.response_action??'No response')+'</td><td>'+esc(r.correct_action??'Unscored')+'</td></tr>').join('');
+ view('<h1>Demo results</h1><p>Correct or rule-consistent choices / trials. Timeouts count in the denominator.</p><div class="results"><table><thead><tr><th>Measure</th><th>Session 1</th><th>Session 2</th><th>Total</th></tr></thead><tbody>'+table+'</tbody></table><h2>Transfer choices</h2><table><thead><tr><th>Session</th><th>Object</th><th>Branch encounter</th><th>Your choice</th><th>Rule</th></tr></thead><tbody>'+choices+'</tbody></table></div>');
+ button('Download trial data (JSON)',download,'main');button('Return to start',home);
+}
+function download(){const blob=new Blob([JSON.stringify({...state,...(demo?{}:{summary:summary(state.rows)})},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=state.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}
 function gate(){
  const i=state.rows.length,t=state.plan.trials[i],g=state.plan.groups.find(x=>i>=x.start&&i<x.start+x.count);
+ if(!t&&demo){demoResults();return;}
  if(!t){view('<h1>'+ (demo?'Demo complete':'Session complete')+'</h1><p>Thank you for taking part.</p>');if(!demo)button('Export session JSON',download);button('Return to start',home);return;}
  if(!demo&&i===24&&state.rows.filter(x=>x.accuracy===1).length<22){stop('Category check', 'The category criterion was not met.');return;}
  if(!demo&&i===34&&state.rows.slice(24).filter(x=>x.accuracy===1).length<8){stop('Practice','The practice criterion was not met.');return;}
  if(t.phase==='retention'&&!state.day2_started){view('<h1>Day 1 complete</h1><p>Return with the same participant ID for the next session.</p>');button('Export Day 1',download);button('Begin Day 2 session',async()=>{if(!confirm('Researcher: confirm that the overnight interval has elapsed.'))return;state.day2_started=true;await persist();gate();});return;}
  const instructions={category:'Choose the category that best describes each object.',semantic:'Classify each object using the options shown.',practice:'Learn the two response keys. You will receive feedback.',learning:'Choose Dispatch or Hold. You will receive feedback.',transfer:'Keep choosing Dispatch or Hold. There will be no feedback.',additional:'Keep choosing Dispatch or Hold. There will be no feedback.',retention:'Use what you remember from the previous session. There will be no feedback.'};
  view('<h1>'+(demo?'Session '+g.session+' · ':'')+titles[t.phase]+'</h1><p>'+instructions[t.phase]+'</p><p>'+(g.count-(i-g.start))+' trials · Run '+g.run+'</p>',demo?'Session '+g.session+' of 2':state.mock?'Rehearsal':'Warehouse');
- button('Start',run,'main');if(!demo)button('Export progress',download);
+ button('Start',run,'main');if(state.rows.length)button('Export progress',download);
 }
 function stop(title,message){view('<h1>'+title+'</h1><p>'+message+'</p>');button('Export session JSON',download);button('Return to start',home);}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -258,7 +294,7 @@ async function one(t,g){
  await frame();screenEl.innerHTML='<div class="cross">+</div>';const pre=now();let fb=null,fbEnd=null;
  if(feedback){await sleep(t.jitter_ms);await frame();screenEl.innerHTML='<div class="cross">'+(value==null?'Too slow':accuracy?'Correct':'Incorrect')+'</div>';fb=now();await sleep(demo?650:1000);await frame();screenEl.innerHTML='';fbEnd=now();}
  document.removeEventListener('visibilitychange',flag);
- return {...t,participant_id:state.participant_id,experiment_version:state.plan.map.version,response_key:answer.key,response_action:value,input_method:answer.method,accuracy,timeout:value===null,
+ return {...t,...branchHistory(t),participant_id:state.participant_id,experiment_version:state.plan.map.version,response_key:answer.key,response_action:value,input_method:answer.method,accuracy,timeout:value===null,
  feedback_shown:feedback,feedback_value:feedback?accuracy:null,rt_ms:value===null?null:answer.at-onset,stimulus_onset:iso(onset),response_time:value===null?null:iso(answer.at),
  fixation_duration:onset-fix,jitter_duration:fb===null?null:fb-pre,feedback_duration:fbEnd===null?null:fbEnd-fb,feedback_onset:fb===null?null:iso(fb),visibility_interrupted:interrupted,mini_block:t.mini_block??null};
 }
@@ -268,7 +304,7 @@ const onlineConfig=window.WAREHOUSE_CONFIG;
 
 function onlineHome(){
   view('<h1>Warehouse decisions</h1><p>For each object, choose whether to dispatch it or hold it. During training, feedback will help you learn.</p>');
-  if(!onlineConfig?.apiBase){button('Try the two-session demo',startDemo,'main');return;}
+  if(!onlineConfig?.apiBase){button('Try the two-session demo',startDemo,'main');offerSavedDemo();return;}
   const form=document.createElement('form');
   form.innerHTML='<label>Participant ID <input id="pid" required maxlength="48" autocomplete="off"></label><label>Study access code <input id="access" type="password" required autocomplete="off"></label><button class="main">Start or resume session</button>';
   screenEl.append(form);
@@ -278,7 +314,7 @@ function onlineHome(){
     submit.disabled=true;
     try{await onlineOpen();}catch(e){err(e.message);}finally{submit.disabled=false;}
   };
-  button('Try the two-session demo',startDemo);
+  button('Try the two-session demo',startDemo);offerSavedDemo();
 }
 async function onlineRequest(path,body){
   if(!onlineConfig?.apiBase)throw Error('The study server has not been configured.');
