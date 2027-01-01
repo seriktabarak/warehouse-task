@@ -134,7 +134,7 @@ function startDemo(){
  const items=[...concepts,['T-shirt','shoe','baseball cap'],['saucepan','whisk','plate']];
  const rules=[[DISPATCH,DISPATCH,DISPATCH],[HOLD,HOLD,HOLD],[DISPATCH,HOLD,null],
               [HOLD,HOLD,HOLD],[DISPATCH,DISPATCH,DISPATCH],[DISPATCH,HOLD,null]];
- const trials=[],groups=[],rng=generator('warehouse-two-sessions');
+ const trials=[],groups=[],rng=Math.random;
  function add(f,b,phase,session){
    trials.push({family:families[f],object_concept:items[f][b],image_path:'mock:demo',photo_key:f+'-'+b,session,phase,
      trial_index:trials.length+1,correct_action:rules[f][b],fix_ms:500,jitter_ms:450,limit_ms:10000});
@@ -142,11 +142,13 @@ function startDemo(){
  [[0,1,2],[4,3,5]].forEach((familiesInSession,i)=>{
    const session=i+1;
    groups.push({phase:'learning',run:1,session,start:trials.length,count:24});
-   for(let repeat=0;repeat<4;repeat++){
-     for(const f of shuffle(familiesInSession,rng)){
-       for(const b of shuffle([0,1],rng))add(f,b,'learning',session);
+   const pool=[];
+   for(const f of familiesInSession){
+     for(const b of [0,1]){
+       for(let repeat=0;repeat<4;repeat++)pool.push([f,b]);
      }
    }
+   for(const [f,b] of shuffle(pool,rng))add(f,b,'learning',session);
    groups.push({phase:'transfer',run:1,session,start:trials.length,count:3});
    for(const f of shuffle(familiesInSession,rng))add(f,2,'transfer',session);
  });
